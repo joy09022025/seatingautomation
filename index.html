@@ -1,0 +1,572 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Seating Arrangement Generator - Updated Final Summary PDF</title>
+<style>
+  body { font-family: Arial, sans-serif; margin: 20px; background: #f7f7f7; }
+  h1 { text-align: center; color: #333; }
+  .upload-section, .controls, .grid-container { margin: 20px 0; text-align: center; }
+  table { border-collapse: collapse; margin: 10px auto; background: #fff; }
+  th, td { border: 1px solid #aaa; padding: 6px 8px; text-align: center; font-size: 13px; }
+  th { background: #eee; }
+  td span.small { font-size: 12px; color: #555; }
+  .hall-block { border: 2px solid #333; border-radius: 8px; margin: 25px auto; padding: 10px; background: #fafafa; width: fit-content; }
+  button { padding: 8px 14px; margin: 5px; border: none; border-radius: 5px; background: #007BFF; color: #fff; cursor: pointer; }
+  button:hover { background: #0056b3; }
+  input[type="file"], input[type="number"], select, input[type="text"], textarea { margin: 5px; padding: 6px; font-family: inherit; }
+  textarea { width: 90%; height: 60px; border: 1px solid #ccc; border-radius: 4px; resize: vertical; }
+  .hidden { display: none; }
+  .col-selectors { margin-top: 15px; text-align: center; }
+  .col-selectors div { margin-bottom: 10px; }
+  #completedContainer { margin-top: 40px; }
+  .summary-table { margin: 20px auto; border: 2px solid #444; border-radius: 6px; background: #fff; width: auto; }
+  .summary-title { text-align: center; font-weight: bold; color: #007BFF; margin-top: 10px; }
+  .header-footer-label { font-weight: bold; color: #444; margin-right: 5px; }
+  .header-layout { display: flex; align-items: center; justify-content: center; gap: 20px; flex-wrap: wrap; margin-bottom: 10px; }
+  .header-texts { display: flex; flex-direction: column; align-items: center; }
+  .header-texts input { width: 320px; margin: 2px; padding: 5px; }
+  .header-logo img { max-height: 80px; border: 1px solid #ccc; border-radius: 5px; display:block; }
+  @media print {
+    button, input, select, #uploadSection, #controls, #statusLine, #summaryContainer, #remainingContainer, textarea { display: none; }
+    body { background: #fff; }
+  }
+</style>
+</head>
+<body>
+  <h1>Seating Arrangement Generator</h1>
+
+  <div id="uploadSection" class="upload-section">
+    <input type="file" id="fileInput" accept=".csv,.xlsx">
+    <button id="uploadBtn">Upload & Convert</button>
+  </div>
+
+  <div id="summaryContainer" class="hidden">
+    <h3 class="summary-title">Uploaded Student Summary (By Department & Year)</h3>
+    <div id="summaryTable"></div>
+  </div>
+
+  <div id="controls" class="controls hidden">
+    <input type="text" id="manualHallNo" placeholder="Enter Hall No (e.g., A101)" />
+    <button id="createHallBtn">Create Hall</button>
+  </div>
+
+  <p id="statusLine" style="text-align:center;color:#007BFF;display:none;"></p>
+
+  <div id="completedContainer"></div>
+
+  <div id="remainingContainer" class="hidden">
+    <h3 class="summary-title">Remaining Students (All Halls Summary)</h3>
+    <div id="remainingTable"></div>
+  </div>
+
+  <!-- Libraries -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+  <script>
+  let students = [], remaining = [];
+  const COLUMN_LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
+  let hallSummaries = []; // array of objects: { hall, dept, year, count }
+
+  document.getElementById('uploadBtn').addEventListener('click', handleUpload);
+  function handleUpload() {
+    const file = document.getElementById('fileInput').files[0];
+    if (!file) return alert('Please select a file first!');
+    const reader = new FileReader();
+    reader.onload = e => {
+      const data = new Uint8Array(e.target.result);
+      const workbook = XLSX.read(data, { type: 'array' });
+      const sheet = workbook.Sheets[workbook.SheetNames[0]];
+      students = XLSX.utils.sheet_to_json(sheet);
+      remaining = [...students];
+      if (!students.length) return alert('No data found in file.');
+      document.getElementById('controls').classList.remove('hidden');
+      document.getElementById('summaryContainer').classList.remove('hidden');
+      showSummary(students);
+      alert('File uploaded successfully!');
+    };
+    reader.readAsArrayBuffer(file);
+  }
+
+  document.getElementById('createHallBtn').addEventListener('click', () => {
+    const hallName = document.getElementById('manualHallNo').value.trim();
+    if (!hallName) return alert('Please enter a Hall Number/Name!');
+    createHallBlock(hallName);
+  });
+
+  function createHallBlock(hallName) {
+    const yearsAll = [...new Set(students.map(s => s.Year))];
+    const deptAll = [...new Set(students.map(s => s.Department))];
+
+    const existing = document.getElementById(`hallBlock_${hallName}`);
+    if (existing) return alert('Hall already exists. Use a different Hall Name or remove existing.');
+
+    const hallDiv = document.createElement('div');
+    hallDiv.id = `hallBlock_${hallName}`;
+    hallDiv.className = 'hall-block';
+    hallDiv.innerHTML = `
+      <h2>Hall: ${escapeHtml(hallName)}</h2>
+      <div class="header-layout">
+        <div class="header-logo">
+          <input type="file" id="logo_${hallName}" accept="image/*" onchange="previewLogo(event,'${hallName}')">
+          <div><img id="logoPreview_${hallName}" src="" alt="Logo Preview" style="display:none;"></div>
+        </div>
+        <div class="header-texts">
+          ${Array.from({length:7}, (_,i)=>`<input type="text" id="header${i+1}_${hallName}" placeholder="Header Line ${i+1}">`).join('')}
+        </div>
+      </div>
+      Rows <input type="number" id="rows_${hallName}" value="5" min="1">
+      Cols <input type="number" id="cols_${hallName}" value="8" min="1">
+      <button onclick="showColumnSelectors('${hallName}')">Set Department & Year for Columns</button>
+      <div id="selectors_${hallName}" class="col-selectors"></div>
+      <br>
+      <button onclick="generateHallSeating('${hallName}')">🪑 Generate Seating</button>
+      <div id="hallSeating_${hallName}"></div>
+      <div id="hallSummary_${hallName}"></div>
+      <div id="remainingAfter_${hallName}"></div>
+      <label class="header-footer-label">Footer Notes:</label><br>
+      <textarea id="footer_${hallName}" placeholder="Enter instructions or signatures..."></textarea>
+      <br>
+      <button id="pdfBtn_${hallName}" class="hidden" onclick="downloadPDF('${hallName}')">📄 Download PDF</button>
+      <button id="excelBtn_${hallName}" class="hidden" onclick="downloadExcel('${hallName}')">📊 Download Excel</button>
+    `;
+    document.getElementById('completedContainer').appendChild(hallDiv);
+    window.deptAll = deptAll;
+    window.yearsAll = yearsAll;
+  }
+
+  function escapeHtml(s){ return String(s).replace(/[&<>\"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+
+  function previewLogo(event, hallName){
+    const file = event.target.files[0];
+    const preview = document.getElementById(`logoPreview_${hallName}`);
+    if (!file) { preview.src=''; preview.style.display='none'; return; }
+    const reader = new FileReader();
+    reader.onload = e => { preview.src = e.target.result; preview.style.display = 'block'; };
+    reader.readAsDataURL(file);
+  }
+  window.previewLogo = previewLogo;
+
+  function showColumnSelectors(hallName){
+    const cols = +document.getElementById(`cols_${hallName}`).value;
+    const selectorDiv = document.getElementById(`selectors_${hallName}`);
+    selectorDiv.innerHTML = `<h4>Select Department and Year for Each Column</h4>`;
+    for (let c=0;c<cols;c++){
+      const deptSelect = `<select id="dept_${hallName}_${c}">${window.deptAll.map(d=>`<option value="${escapeHtml(d)}">${escapeHtml(d)}</option>`).join('')}</select>`;
+      const yearSelect = `<select id="year_${hallName}_${c}">${window.yearsAll.map(y=>`<option value="${escapeHtml(y)}">${escapeHtml(y)}</option>`).join('')}</select>`;
+      selectorDiv.innerHTML += `<div><strong>Column ${COLUMN_LETTERS[c]}:</strong> Dept ${deptSelect} Year ${yearSelect}</div>`;
+    }
+  }
+  window.showColumnSelectors = showColumnSelectors;
+
+  function generateHallSeating(hallName){
+    if (!remaining.length) {
+      if (!confirm('No students remaining. Do you still want to generate an empty seating layout for this hall?')) return;
+    }
+    const rows = +document.getElementById(`rows_${hallName}`).value;
+    const cols = +document.getElementById(`cols_${hallName}`).value;
+    let colDept=[], colYear=[];
+    for (let c=0;c<cols;c++){
+      const deptEl = document.getElementById(`dept_${hallName}_${c}`);
+      const yearEl = document.getElementById(`year_${hallName}_${c}`);
+      colDept.push(deptEl ? deptEl.value : '');
+      colYear.push(yearEl ? yearEl.value : '');
+    }
+    const hallStudents = [];
+    for (let r=0;r<rows;r++){
+      for (let c=0;c<cols;c++){
+        const idx = remaining.findIndex(s => String(s.Department) === String(colDept[c]) && String(s.Year) === String(colYear[c]));
+        if (idx !== -1) hallStudents.push(remaining.splice(idx,1)[0]);
+        else hallStudents.push(null);
+      }
+    }
+    renderGrid(hallName, cols, rows, hallStudents, colDept, colYear);
+    showHallSummary(hallName, hallStudents);
+    showRemainingAfterHall(hallName);
+    showRemainingSummary(remaining);
+    document.getElementById(`pdfBtn_${hallName}`).classList.remove('hidden');
+    document.getElementById(`excelBtn_${hallName}`).classList.remove('hidden');
+
+    // Update hallSummaries: remove previous entries for this hall then add new ones
+    const newRows = collectHallSummary(hallName, hallStudents); // returns array of {hall,dept,year,count}
+    hallSummaries = hallSummaries.filter(h => h.hall !== hallName).concat(newRows);
+
+    // If no remaining students, auto-generate final summary PDF
+    if (remaining.length === 0) {
+      // generate immediately
+      setTimeout(() => {
+        generateFinalSummaryPDF();
+      }, 100);
+    }
+  }
+
+  function collectHallSummary(hallName, hallStudents) {
+    const summary = {};
+    hallStudents.forEach(s => {
+      if (!s) return;
+      const key = `${s.Department}||${s.Year}`;
+      summary[key] = (summary[key] || 0) + 1;
+    });
+    return Object.keys(summary).map(k => {
+      const [dept, year] = k.split('||');
+      return { hall: hallName, dept: dept, year: year, count: summary[k] };
+    });
+  }
+
+  // UPDATED Final summary PDF generator:
+  // - A4 Landscape
+  // - Single well-aligned table with headers: S.No | Hall No | Department | Year | Strength | Faculty Received | Faculty Returned | Signature
+  // - Shrinks to fit one page by adjusting image scaling if necessary
+  async function generateFinalSummaryPDF() {
+    const { jsPDF } = window.jspdf;
+    const pdf = new jsPDF('l', 'mm', 'a4'); // landscape A4
+    const pdfWidth = pdf.internal.pageSize.getWidth();
+    const pdfHeight = pdf.internal.pageSize.getHeight();
+
+    // Prepare sorted rows
+    const rows = hallSummaries.slice().sort((a,b) => {
+      if (a.hall === b.hall) {
+        if (a.dept === b.dept) return String(a.year).localeCompare(String(b.year));
+        return String(a.dept).localeCompare(String(b.dept));
+      }
+      return String(a.hall).localeCompare(String(b.hall));
+    });
+
+    // Build an HTML table inside a temporary container with compact styling
+    const tempDiv = document.createElement('div');
+    tempDiv.style.background = '#fff';
+    tempDiv.style.padding = '8px';
+    tempDiv.style.width = '1200px'; // wide canvas to improve resolution
+    tempDiv.style.boxSizing = 'border-box';
+
+    // Header (small)
+    const now = new Date();
+    const headerHtml = `<div style="text-align:center;margin-bottom:6px;font-size:14px;font-weight:600;">Final Seating Summary Report</div>
+                        <div style="text-align:center;margin-bottom:8px;font-size:10px;">Generated: ${escapeHtml(now.toLocaleString())}</div>`;
+
+    // Table style: compact, fixed layout to ensure alignment and predictable column widths
+    let tableHtml = `<table style="width:100%;border-collapse:collapse;font-family:Arial,Helvetica,sans-serif;table-layout:fixed;font-size:10px;">
+      <thead>
+        <tr>
+          <th style="padding:6px;min-width:24px;max-width:40px;">S.No</th>
+          <th style="padding:6px;min-width:40px;max-width:80px;">Hall No</th>
+          <th style="padding:6px;min-width:140px;max-width:220px;">Department</th>
+          <th style="padding:6px;min-width:30px;max-width:60px;">Year</th>
+          <th style="padding:6px;min-width:40px;max-width:80px;">Strength</th>
+          <th style="padding:6px;min-width:60px;max-width:100px;">Faculty Received</th>
+          <th style="padding:6px;min-width:60px;max-width:100px;">Faculty Returned</th>
+          <th style="padding:6px;min-width:80px;max-width:140px;">Signature</th>
+        </tr>
+      </thead>
+      <tbody>`;
+
+    let sno = 1;
+    for (const r of rows) {
+      tableHtml += `<tr>
+        <td style="padding:5px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;">${sno++}</td>
+        <td style="padding:5px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;">${escapeHtml(r.hall)}</td>
+        <td style="padding:5px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;">${escapeHtml(r.dept)}</td>
+        <td style="padding:5px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;">${escapeHtml(String(r.year))}</td>
+        <td style="padding:5px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;">${escapeHtml(String(r.count))}</td>
+        <td style="padding:5px;">&nbsp;</td>
+        <td style="padding:5px;">&nbsp;</td>
+        <td style="padding:5px;">&nbsp;</td>
+      </tr>`;
+    }
+
+    // If no rows, show a placeholder row
+    if (rows.length === 0) {
+      tableHtml += `<tr><td colspan="8" style="padding:8px;text-align:center;">No halls/data available</td></tr>`;
+    }
+
+    tableHtml += `</tbody></table>`;
+
+    tempDiv.innerHTML = headerHtml + tableHtml;
+    document.body.appendChild(tempDiv);
+
+    // Render to canvas
+    const canvas = await html2canvas(tempDiv, { scale: 2.5, useCORS: true, logging: false });
+    const imgData = canvas.toDataURL('image/png');
+
+    // Remove temp
+    document.body.removeChild(tempDiv);
+
+    // Fit image into single landscape A4 page while keeping aspect ratio
+    let imgWidth = canvas.width;
+    let imgHeight = canvas.height;
+    // convert canvas px to mm using ratio between pdf width and canvas width
+    const pxPerMm = canvas.width / (pdfWidth); // pixels per mm (approx)
+
+    // compute desired dimensions in mm
+    let imgWidthMm = canvas.width / pxPerMm;
+    let imgHeightMm = canvas.height / pxPerMm;
+
+    // If image bigger than pdf page, scale down
+    const margin = 8; // mm
+    const maxW = pdfWidth - margin * 2;
+    const maxH = pdfHeight - margin * 2;
+    let scale = Math.min(maxW / imgWidthMm, maxH / imgHeightMm, 1);
+
+    const finalW = imgWidthMm * scale;
+    const finalH = imgHeightMm * scale;
+    const x = (pdfWidth - finalW) / 2;
+    const y = (pdfHeight - finalH) / 2;
+
+    pdf.addImage(imgData, 'PNG', x, y, finalW, finalH);
+
+    // Footer summary numbers
+    const totalStudents = rows.reduce((s, it) => s + Number(it.count || 0), 0);
+    const totalHalls = Array.from(new Set(rows.map(r=>r.hall))).length;
+    pdf.setFontSize(9);
+    pdf.text(`Total Halls: ${totalHalls}    Total Students Seated: ${totalStudents}`, margin, pdfHeight - 6);
+
+    pdf.save('Final_Seating_Summary.pdf');
+  }
+
+  // ✅ Excel Export with S.No, Department, Year (per hall)
+  function downloadExcel(hallName) {
+    const headerLines = [];
+    for (let i=1;i<=7;i++){
+      const el = document.getElementById(`header${i}_${hallName}`);
+      headerLines.push(el ? el.value.trim() : '');
+    }
+    const footerText = (document.getElementById(`footer_${hallName}`) || {value:''}).value.trim();
+
+    const table = document.querySelector(`#hallSeating_${hallName} table`);
+    if (!table) return alert("Generate seating first!");
+
+    const wsData = [];
+    wsData.push([`Seating Arrangement - Hall: ${hallName}`]);
+    headerLines.forEach(h => wsData.push([h]));
+    wsData.push([]);
+
+    // Header for Excel Table
+    wsData.push(["S.No", "Student Name", "Department", "Year", "Registration Number"]);
+
+    // Extract data robustly using data- attributes (preferred), fallback to parsing innerText
+    const cells = table.querySelectorAll("td");
+    let sno = 1;
+    cells.forEach(td => {
+      // Skip empty placeholder cells
+      const tdText = (td.innerText || '').trim();
+      if (!tdText) return;
+      const isEmpty = tdText.toUpperCase().includes("EMPTY");
+      if (isEmpty) return;
+
+      // Preferred: data attributes (set when rendering)
+      const dname = td.getAttribute('data-name');
+      const ddept = td.getAttribute('data-dept');
+      const dyear = td.getAttribute('data-year');
+      const dreg = td.getAttribute('data-reg');
+
+      let name = '', dept = '', year = '', reg = '';
+
+      if (dname !== null || ddept !== null || dyear !== null || dreg !== null) {
+        // Use attributes if present (empty strings ok)
+        name = dname || '';
+        dept = ddept || '';
+        year = dyear || '';
+        reg = dreg || '';
+      } else {
+        // Fallback: parse innerText lines
+        const lines = tdText.split("\n").map(l=>l.trim()).filter(Boolean);
+        // Common layout: [Pos], Name, "Dept • Yr X", "Reg: 123"
+        // We try to heuristically extract values:
+        if (lines.length === 1) {
+          // maybe just name or position+name
+          name = lines[0];
+        } else {
+          // find a line that includes 'Reg' for reg no
+          const regLine = lines.find(l => /reg[:\s]/i.test(l));
+          if (regLine) reg = regLine.replace(/reg[:\s]*/i,'').trim();
+          // find a line that contains '•' or 'Yr' for dept/year
+          const deptYrLine = lines.find(l => l.includes('•') || /yr/i.test(l) || /\bYear\b/i.test(l));
+          if (deptYrLine) {
+            const parts = deptYrLine.split('•').map(p => p.trim());
+            dept = parts[0] || '';
+            // try to extract year number/digits
+            const yearPart = (parts[1] || '').replace(/[^0-9]/g,'').trim();
+            year = yearPart || (parts[1] || '').trim();
+          }
+          // For name, pick a line that is not pos/reg/dept
+          // Usually lines[1] is name
+          if (lines.length >= 2) {
+            // choose first line that is not position (like 'A1') and not dept/yr/reg
+            let candidate = lines[1];
+            if (/^[A-Z]+\d+/i.test(candidate) && lines.length >=3) candidate = lines[2];
+            name = candidate || '';
+          }
+        }
+      }
+
+      // push row only if we have some identifying info
+      if (name || dept || year || reg) {
+        wsData.push([sno++, name, dept, year, reg]);
+      }
+    });
+
+    wsData.push([]);
+    wsData.push(["Summary"]);
+    const summaryTable = document.querySelector(`#hallSummary_${hallName} table`);
+    if (summaryTable) {
+      const sRows = summaryTable.querySelectorAll('tr');
+      sRows.forEach(r => {
+        const cells = Array.from(r.querySelectorAll('th,td')).map(c => c.innerText);
+        wsData.push(cells);
+      });
+    }
+    wsData.push([]);
+    wsData.push(["Footer:", footerText]);
+
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.aoa_to_sheet(wsData);
+    XLSX.utils.book_append_sheet(wb, ws, `Hall_${hallName}`);
+    // writeFile will trigger download in browser
+    XLSX.writeFile(wb, `Hall_${hallName}_Seating.xlsx`);
+  }
+
+  async function downloadPDF(hallName){
+    const { jsPDF } = window.jspdf;
+    const headerLines = [];
+    for (let i=1;i<=7;i++){
+      const el = document.getElementById(`header${i}_${hallName}`);
+      headerLines.push(el ? el.value.trim() : '');
+    }
+    const footerText = (document.getElementById(`footer_${hallName}`) || {value:''}).value.trim();
+    const logoEl = document.getElementById(`logoPreview_${hallName}`);
+    const logoSrc = logoEl && logoEl.src && logoEl.style.display !== 'none' ? logoEl.src : '';
+
+    const tempDiv = document.createElement('div');
+    tempDiv.style.background = '#fff';
+    tempDiv.style.padding = '8px';
+    tempDiv.style.width = '1600px';
+    tempDiv.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:center;gap:15px;margin-bottom:10px;">
+        ${logoSrc ? `<img src="${logoSrc}" style="max-height:120px;">` : ''}
+        <div style="text-align:center;">
+          ${headerLines.map(h => `<div style="font-size:18px;line-height:1.2"><strong>${escapeHtml(h)}</strong></div>`).join('')}
+        </div>
+      </div>
+      <h2 style="text-align:center;margin:10px 0;">Hall: ${escapeHtml(hallName)}</h2>
+      ${document.getElementById(`hallSeating_${hallName}`).innerHTML}
+      ${document.getElementById(`hallSummary_${hallName}`).innerHTML}
+      <div style="text-align:center;font-size:13px;margin-top:10px;">${escapeHtml(footerText)}</div>
+    `;
+    document.body.appendChild(tempDiv);
+
+    const canvas = await html2canvas(tempDiv, { scale: 3, useCORS: true });
+    const imgData = canvas.toDataURL('image/png');
+    document.body.removeChild(tempDiv);
+
+    const pdf = new jsPDF('l', 'mm', 'a4');
+    const pdfWidth = pdf.internal.pageSize.getWidth();
+    const pdfHeight = pdf.internal.pageSize.getHeight();
+    const imgRatio = canvas.width / canvas.height;
+    let imgWidth = pdfWidth - 10;
+    let imgHeight = imgWidth / imgRatio;
+
+    if (imgHeight > pdfHeight - 10) {
+      imgHeight = pdfHeight - 10;
+      imgWidth = imgHeight * imgRatio;
+    }
+
+    const x = (pdfWidth - imgWidth) / 2;
+    const y = (pdfHeight - imgHeight) / 2;
+    pdf.addImage(imgData, 'PNG', x, y, imgWidth, imgHeight);
+    pdf.save(`Hall_${hallName}_Seating.pdf`);
+  }
+
+  function renderGrid(hallName, cols, rows, gridCells, colDept, colYear){
+    const container = document.getElementById(`hallSeating_${hallName}`);
+    const table = document.createElement('table');
+    let html = '<tr>';
+    for (let c=0;c<cols;c++) html += `<th>${COLUMN_LETTERS[c]}<br>(${escapeHtml(colDept[c])} Yr ${escapeHtml(colYear[c])})</th>`;
+    html += '</tr>';
+    for (let r=0;r<rows;r++){
+      html += '<tr>';
+      for (let c=0;c<cols;c++){
+        const pos = c + r*cols;
+        const stu = gridCells[pos];
+        if (stu) {
+          // add data attributes for robust export
+          const nm = escapeHtml(String(stu['Student Name'] || stu['Name'] || stu['Name '] || ''));
+          const dept = escapeHtml(String(stu.Department || stu['Dept'] || ''));
+          const yr = escapeHtml(String(stu.Year || stu['Yr'] || ''));
+          const reg = escapeHtml(String(stu['Registration Number'] || stu['RegNo'] || stu['Registration No'] || stu['Reg'] || ''));
+          html += `<td style="min-width:90px;" data-name="${nm}" data-dept="${dept}" data-year="${yr}" data-reg="${reg}"><strong>${COLUMN_LETTERS[c]}${r+1}</strong><br>${
+            nm ? `${nm}<br><span class='small'>${dept} • Yr ${yr}</span><br><span class='small'>Reg: ${reg || '-'}</span>` : `<span class='small'>EMPTY</span>`
+          }</td>`;
+        } else {
+          html += `<td style="min-width:90px;"><span class='small'>EMPTY</span></td>`;
+        }
+      }
+      html += '</tr>';
+    }
+    table.innerHTML = html;
+    container.innerHTML = `<h3>Seating Generated for Hall ${escapeHtml(hallName)}</h3>`;
+    container.appendChild(table);
+  }
+
+  function showHallSummary(hallName, hallStudents){
+    const summary = {};
+    hallStudents.forEach(s => {
+      if (!s) return;
+      const key = `${s.Department} ${s.Year} Year`;
+      summary[key] = (summary[key] || 0) + 1;
+    });
+    const container = document.getElementById(`hallSummary_${hallName}`);
+    let html = `<h4>Summary for Hall ${escapeHtml(hallName)}</h4><table class="summary-table"><tr><th>Department & Year</th><th>Count</th></tr>`;
+    Object.keys(summary).forEach(k => html += `<tr><td>${escapeHtml(k)}</td><td>${summary[k]}</td></tr>`);
+    html += '</table>';
+    container.innerHTML = html;
+  }
+
+  function showRemainingAfterHall(hallName){
+    const container = document.getElementById(`remainingAfter_${hallName}`);
+    const summary = {};
+    remaining.forEach(s => {
+      const key = `${s.Department} ${s.Year} Year`;
+      summary[key] = (summary[key] || 0) + 1;
+    });
+    let html = `<h4>Remaining After Hall ${escapeHtml(hallName)}</h4><table class="summary-table"><tr><th>Department & Year</th><th>Remaining</th></tr>`;
+    Object.keys(summary).forEach(k => html += `<tr><td>${escapeHtml(k)}</td><td>${summary[k]}</td></tr>`);
+    html += '</table>';
+    container.innerHTML = html;
+    document.getElementById('remainingContainer').classList.remove('hidden');
+  }
+
+  function showRemainingSummary(data){
+    const summary = {};
+    data.forEach(s => {
+      const key = `${s.Department} ${s.Year} Year`;
+      summary[key] = (summary[key] || 0) + 1;
+    });
+    const table = document.createElement('table');
+    table.className = 'summary-table';
+    let html = '<tr><th>Department & Year</th><th>Remaining Count</th></tr>';
+    Object.keys(summary).forEach(key => html += `<tr><td>${escapeHtml(key)}</td><td>${summary[key]}</td></tr>`);
+    table.innerHTML = html;
+    document.getElementById('remainingTable').innerHTML = '';
+    document.getElementById('remainingTable').appendChild(table);
+  }
+
+  function showSummary(data){
+    const summary = {};
+    data.forEach(s => {
+      const key = `${s.Department} ${s.Year} Year`;
+      summary[key] = (summary[key] || 0) + 1;
+    });
+    const table = document.createElement('table');
+    table.className = 'summary-table';
+    let html = '<tr><th>Department & Year</th><th>Total Students</th></tr>';
+    Object.keys(summary).forEach(k => html += `<tr><td>${escapeHtml(k)}</td><td>${summary[k]}</td></tr>`);
+    table.innerHTML = html;
+    document.getElementById('summaryTable').innerHTML = '';
+    document.getElementById('summaryTable').appendChild(table);
+  }
+  </script>
+</body>
+</html>
